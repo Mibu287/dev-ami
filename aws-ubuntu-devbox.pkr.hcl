@@ -7,6 +7,17 @@ packer {
   }
 }
 
+variable "arch" {
+  type        = string
+  default     = "arm64"
+  description = "CPU architecture of the image: arm64 or x86_64."
+
+  validation {
+    condition     = contains(["arm64", "x86_64"], var.arch)
+    error_message = "The arch value must be arm64 or x86_64."
+  }
+}
+
 variable "golang_version" {
   type = string
 }
@@ -23,38 +34,71 @@ variable "zig_version" {
   type = string
 }
 
-variable "source_image_arm64" {
-  type = map(string)
+variable "cuda_version" {
+  type        = string
+  description = "CUDA toolkit version as used in the apt package name, e.g. 12-6."
 }
 
-variable "instance_type_arm64" {
+variable "nvidia_driver_version" {
+  type        = string
+  description = "NVIDIA open kernel module driver branch, e.g. 580."
+}
+
+variable "source_image_name" {
+  type        = map(string)
+  description = "Base AMI name pattern per architecture. The most recent match is used."
+}
+
+variable "source_image_owner" {
   type = string
 }
 
-variable "source_image_x86" {
-  type = map(string)
+variable "ssh_username" {
+  type = string
 }
 
-variable "instance_type_x86" {
-  type = string
+variable "instance_type" {
+  type        = map(string)
+  description = "Builder instance type per architecture."
 }
 
 variable "region" {
   type = string
 }
 
+locals {
+  // Each project names the same architecture differently
+  arch_names = {
+    arm64 = {
+      go    = "arm64"
+      linux = "aarch64"
+      cuda  = "sbsa"
+    }
+    x86_64 = {
+      go    = "amd64"
+      linux = "x86_64"
+      cuda  = "x86_64"
+    }
+  }
+
+  go_arch    = local.arch_names[var.arch].go
+  linux_arch = local.arch_names[var.arch].linux
+  cuda_arch  = local.arch_names[var.arch].cuda
+}
+
 source "amazon-ebs" "ubuntu" {
-  ami_name      = "awesome-devbox-{{timestamp}}"
-  instance_type = "${var.instance_type_arm64}"
-  region        = "${var.region}"
+  ami_name      = "awesome-devbox-${var.arch}-{{timestamp}}"
+  instance_type = var.instance_type[var.arch]
+  region        = var.region
   source_ami_filter {
     filters = {
-      image-id            = "${var.source_image_arm64.image_id}"
-      root-device-type    = "${var.source_image_arm64.root_device_type}"
-      virtualization-type = "${var.source_image_arm64.virtualization_type}"
+      name                = var.source_image_name[var.arch]
+      architecture        = var.arch
+      root-device-type    = "ebs"
+      virtualization-type = "hvm"
     }
     most_recent = true
-    owners      = ["${var.source_image_arm64.owner}"]
+    owners      = [var.source_image_owner]
   }
   launch_block_device_mappings {
     device_name = "/dev/sda1"
@@ -62,7 +106,7 @@ source "amazon-ebs" "ubuntu" {
     volume_size = 32
   }
 
-  ssh_username = "${var.source_image_arm64.ssh_username}"
+  ssh_username = var.ssh_username
 }
 
 build {
@@ -89,9 +133,9 @@ build {
       sudo apt install -y \
           build-essential gcc g++ \
           libssl-dev zlib1g-dev libbz2-dev libreadline-dev \
-          libsqlite3-dev libncurses5-dev libncursesw5-dev xz-utils \
+          libsqlite3-dev libncurses-dev xz-utils \
           tk-dev libffi-dev liblzma-dev openssl htop tree neofetch \
-          ninja-build cmake moreutils netcat mold ccache unzip
+          ninja-build cmake moreutils netcat-openbsd mold ccache unzip
       EOT
     ]
   }
@@ -128,7 +172,6 @@ build {
 
   provisioner "shell" {
     inline = [
-      "sudo add-apt-repository ppa:jonathonf/vim",
       "sudo apt update",
       "sudo apt install -y vim",
       "curl -fLo ~/.vim/autoload/plug.vim --create-dirs https://raw.githubusercontent.com/junegunn/vim-plug/master/plug.vim",
@@ -139,7 +182,7 @@ build {
   // Install AWS CLI
   provisioner "shell" {
     inline = [
-      "curl \"https://awscli.amazonaws.com/awscli-exe-linux-aarch64.zip\" -o \"awscliv2.zip\"",
+      "curl \"https://awscli.amazonaws.com/awscli-exe-linux-${local.linux_arch}.zip\" -o \"awscliv2.zip\"",
       "unzip awscliv2.zip",
       "sudo ./aws/install",
       "rm -rf awscliv2.zip aws",
@@ -149,9 +192,9 @@ build {
   // Install Golang
   provisioner "shell" {
     inline = [
-      "wget https://go.dev/dl/go${var.golang_version}.linux-arm64.tar.gz",
-      "sudo tar -C /usr/local -xzf go${var.golang_version}.linux-arm64.tar.gz",
-      "rm go${var.golang_version}.linux-arm64.tar.gz",
+      "wget https://go.dev/dl/go${var.golang_version}.linux-${local.go_arch}.tar.gz",
+      "sudo tar -C /usr/local -xzf go${var.golang_version}.linux-${local.go_arch}.tar.gz",
+      "rm go${var.golang_version}.linux-${local.go_arch}.tar.gz",
       "mkdir -p $HOME/go/bin",
       "echo '#Golang bin' >> ~/.zshrc",
       "echo 'export PATH=$PATH:/usr/local/go/bin:$HOME/go/bin' >> ~/.zshrc",
@@ -249,13 +292,13 @@ build {
 
   provisioner "shell" {
     inline = [
-      "wget https://ziglang.org/download/${var.zig_version}/zig-linux-aarch64-${var.zig_version}.tar.xz",
-      "sudo tar -C /usr/local -xf zig-linux-aarch64-${var.zig_version}.tar.xz",
-      "rm -f zig-linux-aarch64-${var.zig_version}.tar.xz",
+      "wget https://ziglang.org/download/${var.zig_version}/zig-linux-${local.linux_arch}-${var.zig_version}.tar.xz",
+      "sudo tar -C /usr/local -xf zig-linux-${local.linux_arch}-${var.zig_version}.tar.xz",
+      "rm -f zig-linux-${local.linux_arch}-${var.zig_version}.tar.xz",
       "chmod +x zig-*",
       "sudo mv zig-* /usr/local/bin",
       "echo '#Zig' >> $HOME/.zshrc",
-      "echo 'export PATH=/usr/local/zig-linux-aarch64-${var.zig_version}:$PATH' >> $HOME/.zshrc",
+      "echo 'export PATH=/usr/local/zig-linux-${local.linux_arch}-${var.zig_version}:$PATH' >> $HOME/.zshrc",
     ]
   }
 
@@ -268,8 +311,8 @@ build {
       <<EOT
         RUSTFLAGS="-C link-arg=-fuse-ld=mold" \
         cargo install --locked \
-            exa bat ripgrep fd-find du-dust \
-            tokei cargo-expand cargo-edit cargo-outdated \
+            eza bat ripgrep fd-find du-dust \
+            tokei cargo-expand cargo-edit \
             cargo-tree cargo-lambda tauri-cli maturin \
             cargo-watch cargo-make cargo-generate \
             cargo-modules cargo-asm cargo-bloat cargo-deb \
@@ -282,16 +325,12 @@ build {
   // Install CUDA toolkit
   provisioner "shell" {
     inline = [
-      "wget https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/sbsa/cuda-ubuntu2204.pin",
-      "sudo mv cuda-ubuntu2204.pin /etc/apt/preferences.d/cuda-repository-pin-600",
-      "wget https://developer.download.nvidia.com/compute/cuda/12.5.1/local_installers/cuda-repo-ubuntu2204-12-5-local_12.5.1-555.42.06-1_arm64.deb",
-      "sudo dpkg -i cuda-repo-ubuntu2204-12-5-local_12.5.1-555.42.06-1_arm64.deb",
-      "sudo cp /var/cuda-repo-ubuntu2204-12-5-local/cuda-*-keyring.gpg /usr/share/keyrings/",
+      "wget https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/${local.cuda_arch}/cuda-keyring_1.1-1_all.deb",
+      "sudo dpkg -i cuda-keyring_1.1-1_all.deb",
+      "rm -f cuda-keyring_1.1-1_all.deb",
       "sudo apt-get update",
-      "sudo apt-get -y install cuda-toolkit-12-5",
-      "rm -f cuda-repo-ubuntu2204-12-5-local_12.5.1-555.42.06-1_arm64.deb",
-      "sudo apt-get install -y nvidia-driver-555-open",
-      "sudo apt-get install -y cuda-drivers-555",
+      "sudo apt-get install -y cuda-toolkit-${var.cuda_version}",
+      "sudo apt-get install -y nvidia-open-${var.nvidia_driver_version}",
 
       "echo '#CUDA Toolkit' >> ~/.zshrc",
       "echo 'export PATH=/usr/local/cuda/bin:$PATH' >> $HOME/.zshrc",
@@ -303,8 +342,7 @@ build {
     inline = [
       "echo '#Convinient aliases' >> ~/.zshrc",
       "echo 'alias ls=\"ls -lh --color=auto\"' >> $HOME/.zshrc",
-      "echo 'search=\"grep -HnIire --color=auto\"' >> $HOME/.zshrc",
+      "echo 'alias search=\"grep -HnIire --color=auto\"' >> $HOME/.zshrc",
     ]
   }
 }
-

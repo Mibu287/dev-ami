@@ -1,2 +1,2 @@
-#/bin/sh
-zig rc $@
+#!/bin/sh
+zig rc "$@"

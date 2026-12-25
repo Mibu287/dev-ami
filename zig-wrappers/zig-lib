@@ -1,2 +1,2 @@
-#/bin/sh
-zig lib $@
+#!/bin/sh
+zig lib "$@"
