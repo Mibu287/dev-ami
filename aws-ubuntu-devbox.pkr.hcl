@@ -175,7 +175,13 @@ build {
       "sudo apt update",
       "sudo apt install -y vim",
       "curl -fLo ~/.vim/autoload/plug.vim --create-dirs https://raw.githubusercontent.com/junegunn/vim-plug/master/plug.vim",
-      #"vim -c 'PlugInstall' -c 'qa!'",
+
+      // Load only the plugin list: the full vimrc calls coc.nvim, which is not installed yet,
+      // and the resulting error prompt would hang the build
+      "sed -n '/^call plug#begin/,/^call plug#end/p' $HOME/.vimrc > /tmp/plugins.vim",
+      "timeout 300 vim -Es -u /tmp/plugins.vim -i NONE -c 'PlugInstall --sync' -c 'qa!' < /dev/null",
+      "rm -f /tmp/plugins.vim",
+      "test -f $HOME/.vim/plugged/coc.nvim/plugin/coc.vim",
     ]
   }
 

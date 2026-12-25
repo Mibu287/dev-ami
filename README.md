@@ -31,8 +31,6 @@ A build launches a billable EC2 instance and creates an encrypted 32 GB AMI name
 Tool versions, region, base images and builder instance types are set in
 `variables.pkr.hcl`. The most recent matching Ubuntu image is used as the base.
 
-Open vim and run `:PlugInstall` on first use to install the vim plugins.
-
 ## Layout
 
 | Path | Purpose |
